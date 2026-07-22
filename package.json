@@ -1,0 +1,17 @@
+{
+  "name": "costless",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Prompt optimization proxy for LLM providers",
+  "scripts": {
+    "build": "pnpm -r --filter=./packages/* --filter=./apps/* build",
+    "test": "pnpm -r --filter=./packages/* --filter=./apps/* test",
+    "dev:proxy": "pnpm --filter @costless/proxy dev",
+    "lint": "pnpm -r lint"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4",
+    "vitest": "^2.0.5"
+  },
+  "packageManager": "pnpm@9.15.9"
+}

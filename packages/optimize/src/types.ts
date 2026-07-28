@@ -26,12 +26,16 @@ export interface NormMessage {
   toolCallId?: string;
   /** Never dropped or altered by pruning/compression. */
   pinned?: boolean;
+  /** Original provider-native message, kept for byte-exact re-serialization of tool-bearing messages. */
+  raw?: unknown;
 }
 
 export interface ToolSchema {
   name: string;
   description?: string;
   parameters: unknown;
+  /** Original provider-native tool definition, for byte-exact re-serialization. */
+  raw?: unknown;
 }
 
 export interface NormalizedRequest {

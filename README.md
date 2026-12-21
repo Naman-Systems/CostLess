@@ -1,90 +1,78 @@
 # CostLess
 
-**Cut LLM token usage and API costs without breaking your prompts.**
+**A safety-first, fail-open TypeScript engine for cutting LLM token usage and API costs.**
 
-> **Status: Experimental** — CostLess is a lightweight, fail-open TypeScript optimization engine for normalizing, deduplicating, pruning, compressing, and routing OpenAI and Anthropic requests.
+![Status](https://img.shields.io/badge/status-experimental-orange)
+![Node](https://img.shields.io/badge/node-%3E%3D18-339933)
+![pnpm](https://img.shields.io/badge/pnpm-9.15.9-F69220)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6)
 
----
+CostLess takes an OpenAI or Anthropic style request, runs it through a pipeline of guarded optimizers, and returns a leaner request with a step-by-step record of what changed.
 
-## Why CostLess?
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Configuration](#configuration) · [Roadmap](#roadmap)
 
-Most prompt-optimization hacks risk corrupting code blocks, breaking JSON schemas, or silently failing in production. CostLess takes a **safety-first, fail-open** approach:
+> [!WARNING]
+> CostLess is experimental. It is a library, not a proxy: it does not call provider APIs for you. History pruning, compression and model routing can change model output, so test them on your own workload.
 
-- **Deterministic & Guarded** — Never touches code, JSON, tool calls, images, pinned messages, or custom `denyPatterns`.
-- **Fail-Open by Design** — If any optimizer throws, CostLess logs the error on that step and seamlessly continues with the previous valid request. The untouched original payload is always retained in `NormalizedRequest.raw`.
-- **Bring Your Own Tokenizer & Summarizer** — Zero hidden provider lock-in or heavy WASM binaries. Plug in `tiktoken`, Anthropic's tokenizer, or a simple heuristic.
-- **Full Observability** — Every call returns token totals (`tokensBefore` → `tokensAfter`) and a step-by-step audit trail.
+## Highlights
 
-## Packages
+- **Guarded.** Code, JSON, tool calls, images, pinned messages and your own `denyPatterns` are protected from modification.
+- **Fail-open.** If an optimizer throws, the error is recorded and the pipeline continues with the last valid request. The original payload stays in `NormalizedRequest.raw`.
+- **Bring your own tokenizer and summarizer.** No provider lock-in and no bundled WASM binaries.
+- **Observable.** Every run reports `tokensBefore`, `tokensAfter` and an audit trail for each step.
 
-| Package | Description | Status |
-| :--- | :--- | :--- |
-| **`@costless/optimize`** | Core optimization pipeline, content guards, and policy runner. | Available |
-| `@costless/proxy` | HTTP proxy server *(referenced in root workspace scripts)*. | Planned |
+## How it works
 
-## Architecture & Pipeline
-
-Every request flows sequentially through `packages/optimize/src/pipeline.ts`:
-
-```text
-NormalizedRequest
-       │
-       ▼
-[ 1. Normalize ]        Collapse whitespace & remove duplicate system messages
-       │
-       ▼
-[ 2. Dedupe ]           Replace repeated long text blocks with back-references
-       │
-       ▼
-[ 3. Prune History ]    Drop old conversation turns; keep recent context
-       │
-       ▼
-[ 4. Compress Context ] Summarize oversized text blocks via a cheaper model
-       │
-       ▼
-[ 5. Route Model ]      Redirect trivial requests to a configured cheaper model
-       │
-       ▼
-PipelineResult { request, steps, tokensBefore, tokensAfter }
+```mermaid
+flowchart TD
+    A[NormalizedRequest] --> B[1. Normalize]
+    B --> C[2. Dedupe]
+    C --> D[3. Prune history]
+    D --> E[4. Compress context]
+    E --> F[5. Route model]
+    F --> G[PipelineResult]
 ```
 
-### Aggressiveness Presets
+| Stage | What it does |
+| :--- | :--- |
+| Normalize | Collapses whitespace and removes duplicate system messages |
+| Dedupe | Replaces repeated long text blocks with back-references |
+| Prune history | Drops old conversation turns and keeps recent context |
+| Compress context | Summarizes oversized text blocks using your summarizer |
+| Route model | Sends trivial requests to a configured cheaper model |
 
-| Level | Optimizers Enabled | Best For |
+### Aggressiveness presets
+
+| Level | Optimizers | Best for |
 | :--- | :--- | :--- |
-| `off` | None (pass-through) | Dry runs & baseline logging |
-| `conservative` | Normalize | Zero-risk whitespace cleanup |
-| `balanced` | Normalize, Dedupe, Prune History | Production default for chat/RAG apps |
-| `aggressive` | Balanced + Compress Context + optional Route Model | Maximum cost savings on long contexts |
+| `off` | None (pass-through) | Dry runs and baseline logging |
+| `conservative` | Normalize | Low-risk cleanup |
+| `balanced` | Normalize, Dedupe, Prune history | Chat and RAG apps |
+| `aggressive` | Balanced, Compress context, optional Route model | Long contexts where savings matter most |
 
-### Content Protection Guards
+### Content protection
 
-Rules in `packages/optimize/src/guards.ts` strictly exclude the following from modification:
+The rules in `packages/optimize/src/guards.ts` exclude these from modification:
 
 - Pinned messages
 - Fenced code blocks and code-like text
 - JSON objects and arrays
 - Tool calls and tool results
 - Images and unknown content types
-- Any text matching your custom `denyPatterns`
+- Text matching your `denyPatterns`
 
----
+## Quick start
 
-## Getting Started
+**Prerequisites:** Node.js 18 or later, and Corepack enabled (it provides pnpm 9.15.9).
 
-### Prerequisites
-
-- **Node.js** `>= 18`
-- **pnpm** `9` (pinned to `9.15.9` in `package.json`)
-- **Corepack** enabled
-
-### Installation
+From a clone of this repository:
 
 ```bash
 corepack pnpm install --frozen-lockfile
+corepack pnpm build
 ```
 
-### Quick Start
+Then run the pipeline:
 
 ```ts
 import {
@@ -98,14 +86,8 @@ const request: NormalizedRequest = {
   provider: "openai",
   model: "gpt-4o",
   messages: [
-    {
-      role: "system",
-      content: [{ type: "text", text: "Answer concisely." }],
-    },
-    {
-      role: "user",
-      content: [{ type: "text", text: "Hello   there!" }],
-    },
+    { role: "system", content: [{ type: "text", text: "Answer concisely." }] },
+    { role: "user", content: [{ type: "text", text: "Hello   there!" }] },
   ],
   stream: false,
   raw: {},
@@ -113,22 +95,17 @@ const request: NormalizedRequest = {
 };
 
 const context: OptCtx = {
-  policy: {
-    ...DEFAULT_POLICY,
-    aggressiveness: "balanced",
-  },
-  // Replace with your production tokenizer (e.g., js-tiktoken)
+  policy: { ...DEFAULT_POLICY, aggressiveness: "balanced" },
+  // Rough estimate. Use a real tokenizer (e.g. js-tiktoken) in production.
   countTokens: (text) => Math.ceil(text.length / 4),
 };
 
 const result = await runPipeline(request, context);
 
-console.log(`Tokens saved: ${result.tokensBefore} -> ${result.tokensAfter}`);
+console.log(`Tokens: ${result.tokensBefore} -> ${result.tokensAfter}`);
 console.log("Optimized request:", result.request);
-console.log("Execution trace:", result.steps);
+console.log("Steps:", result.steps);
 ```
-
----
 
 ## Configuration
 
@@ -137,12 +114,9 @@ Override any field on `DEFAULT_POLICY`:
 ```ts
 const policy = {
   ...DEFAULT_POLICY,
-  aggressiveness: "balanced",
-  qualityTolerance: 0.9,
+  aggressiveness: "aggressive",
   historyKeepTurns: 4,
   compressMinTokens: 800,
-  enabledOptimizers: ["normalize", "dedupe"],
-  neverCompressModels: ["gpt-4o"],
   denyPatterns: [/SECRET-[A-Z0-9]+/],
   allowModelRouting: true,
   cheapModel: "gpt-4o-mini",
@@ -151,19 +125,20 @@ const policy = {
 
 | Option | Purpose |
 | :--- | :--- |
-| `aggressiveness` | Preset level controlling which optimization stages run (`off`, `conservative`, `balanced`, `aggressive`). |
-| `qualityTolerance` | Acceptable quality risk threshold *(reserved for future policy decisions)*. |
-| `enabledOptimizers` | Explicit allow-list of optimizer IDs to execute. |
-| `denyPatterns` | Array of `RegExp` patterns that must never be transformed. |
-| `neverCompressModels` | Models explicitly excluded from context compression. |
-| `historyKeepTurns` | Number of recent user/assistant turn pairs to retain during pruning. |
-| `compressMinTokens` | Minimum token count required before a text block is eligible for compression. |
-| `allowModelRouting` | Enables routing suitable trivial requests to `cheapModel`. |
-| `cheapModel` | Target model ID for routed requests (e.g., `"gpt-4o-mini"`). |
+| `aggressiveness` | Preset that controls which stages run: `off`, `conservative`, `balanced` or `aggressive` |
+| `enabledOptimizers` | Explicit allow-list of optimizer IDs, such as `["normalize", "dedupe"]` |
+| `denyPatterns` | Regular expressions for text that must never be transformed |
+| `historyKeepTurns` | Number of recent user/assistant turn pairs kept during pruning |
+| `compressMinTokens` | Minimum size of a text block before it can be compressed |
+| `neverCompressModels` | Models excluded from context compression |
+| `allowModelRouting` | Enables routing of trivial requests to `cheapModel` |
+| `cheapModel` | Model ID used for routed requests |
+| `qualityTolerance` | Reserved for future policy decisions |
 
----
+> [!NOTE]
+> Context compression needs a `summarize` function supplied by you.
 
-## API Output (`PipelineResult`)
+## Result
 
 `runPipeline()` resolves to:
 
@@ -176,48 +151,35 @@ interface PipelineResult {
 }
 ```
 
-Each record in `steps` includes:
+Each step record holds the optimizer ID, whether it changed the request, token counts before and after, and an optional diff description or error message.
 
-- **Optimizer ID**
-- **Applied flag** (whether the step modified the request)
-- **Token counts** before and after the step
-- **Optional diff description**
-- **Optional error message** (if the step failed open)
+## Packages
 
----
+| Package | Description | Status |
+| :--- | :--- | :--- |
+| `@costless/optimize` | Optimization pipeline, content guards and policy runner | Available |
+| `@costless/proxy` | HTTP proxy server | Planned |
 
 ## Development
 
 ```bash
-# Run optimization unit tests
-corepack pnpm --filter @costless/optimize test
-
-# Build the optimization package
-corepack pnpm --filter @costless/optimize build
-
-# Run all workspace tests
-corepack pnpm test
-
-# Build all workspace packages
-corepack pnpm build
+corepack pnpm test                                # all workspace tests
+corepack pnpm build                               # all workspace packages
+corepack pnpm --filter @costless/optimize test    # optimizer tests only
+corepack pnpm --filter @costless/optimize build   # optimizer build only
 ```
 
-The unit test suite covers normalization, dedupe, history pruning, context compression, model routing, guards, and pipeline fail-open behavior.
+Unit tests cover normalization, dedupe, history pruning, context compression, model routing, guards and fail-open behaviour.
 
----
+## Roadmap
 
-## Roadmap & Current Scope
-
-**Implemented**
-- [x] Core ordered optimization pipeline (`@costless/optimize`)
-- [x] Content protection guards & custom `denyPatterns`
-- [x] Policy presets & explicit optimizer allow-lists
-- [x] Fail-open error isolation & step-level audit records
-- [x] Token-counting integration hooks & full unit test coverage
-
-**Not Yet Implemented**
-- [ ] HTTP proxy server for OpenAI / Anthropic APIs (`@costless/proxy`)
-- [ ] Built-in provider API adapters & authentication
-- [ ] Built-in token counter (`countTokens` must be provided by the caller)
-- [ ] Production-ready summarizer (`summarize` must be provided by the caller)
-- [ ] Persistent request logging, metrics, and dashboard UI
+- [x] Ordered optimization pipeline
+- [x] Content guards and custom `denyPatterns`
+- [x] Policy presets and optimizer allow-lists
+- [x] Fail-open error isolation and step-level audit records
+- [x] Token-counting hook and unit tests
+- [ ] HTTP proxy server for OpenAI and Anthropic APIs
+- [ ] Provider API adapters and authentication
+- [ ] Built-in token counter
+- [ ] Production-ready summarizer
+- [ ] Persistent request logging, metrics and dashboard
